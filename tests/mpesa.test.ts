@@ -98,9 +98,31 @@ describe("M-Pesa callback processing", () => {
   });
 
 
+
+  test("marks payment failed when Daraja authentication fails before STK submission", async () => {
+    configureDaraja();
+    globalThis.fetch = (async () => new Response("unauthorized", { status: 401 })) as typeof fetch;
+    const updates: any[] = [];
+    const fakePrisma = {
+      wallet: { findFirst: async () => ({ id: "wallet-1" }) },
+      mpesaPayment: {
+        create: async () => ({ id: "payment-1" }),
+        update: async (args: any) => { updates.push(args.data); return {}; },
+      },
+    };
+    const service = new MpesaService(fakePrisma as any);
+    await expect(service.initiate({ userId: "user-1", phoneNumber: "0712345678", amount: 100 })).rejects.toThrow("M-Pesa authentication failed");
+    expect(updates.at(-1).status).toBe("FAILED");
+  });
+
   test("places an ambiguous STK network failure under review instead of marking it failed", async () => {
     configureDaraja();
-    globalThis.fetch = (async () => { throw new Error("socket timeout"); }) as typeof fetch;
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      if (calls === 1) return new Response(JSON.stringify({ access_token: "test-access-token" }), { status: 200 });
+      throw new Error("socket timeout");
+    }) as typeof fetch;
     const updates: any[] = [];
     const fakePrisma = {
       wallet: { findFirst: async () => ({ id: "wallet-1" }) },
