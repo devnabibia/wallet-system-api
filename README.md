@@ -1,130 +1,94 @@
 # Wallet System API
 
-A TypeScript, Express, Prisma and PostgreSQL wallet API. It supports user authentication, wallet lifecycle management, ledger-based balances, withdrawals, wallet-to-wallet transfers and paginated transaction history.
+A TypeScript, Express, Prisma and PostgreSQL wallet API with authentication, wallet lifecycle management, a ledger-based balance, withdrawals, transfers, transaction history and Safaricom M-Pesa STK Push deposits.
 
-> **Financial safety:** this project is an API foundation, not a licensed payment institution. Before handling real customer funds, integrate a regulated payment provider, verify provider webhooks, add operational reconciliation and obtain the required legal/compliance reviews. Client-facing manual deposits are disabled by default.
+> **Financial safety:** this is an integration foundation, not a licensed payment institution. Start in Daraja sandbox. Before handling real customer funds, complete Safaricom onboarding, secure callback delivery, independent transaction reconciliation, operational monitoring and legal/compliance reviews. Never enable client-originated manual deposits in production.
 
 ## Stack
 
-- Bun + TypeScript
-- Express 4
+- Bun + TypeScript, Express 4
 - PostgreSQL + Prisma
-- Decimal(18,2) transaction amounts
-- Argon2 password/passphrase hashing
-- JWT access and refresh tokens
-- Request validation and rate limiting
+- Decimal(18,2) ledger amounts
+- Argon2 password/passphrase hashing and JWT authentication
+- Safaricom Daraja STK Push (sandbox/production configurable)
 
 ## Run locally
 
-1. Copy `.env.sample` to `.env` and set strong, different JWT secrets.
-2. Start PostgreSQL:
+1. Copy `.env.sample` to `.env` and configure PostgreSQL and strong JWT secrets.
+2. Start PostgreSQL with `docker compose up -d`.
+3. Run `bun install && bunx prisma generate && bunx prisma migrate deploy`.
+4. Start with `bun run dev`.
 
-```bash
-docker compose up -d
-```
+Health check: `GET /health`.
 
-3. Install and generate Prisma Client:
+## M-Pesa setup
 
-```bash
-bun install
-bunx prisma generate
-bunx prisma migrate deploy
-```
+Create an app in the [Safaricom Daraja developer portal](https://developer.safaricom.co.ke/) and configure the credentials below in your deployment secret manager. Use sandbox credentials and the sandbox shortcode/passkey for development. Set `MPESA_ENVIRONMENT=production` only after Safaricom has approved your production app and shortcode.
 
-4. Start the API:
-
-```bash
-bun run dev
-```
-
-The API listens on `http://localhost:3000`. Health check: `GET /health`.
-
-## Environment
-
-| Variable | Description |
+| Variable | Purpose |
 | --- | --- |
-| `DATABASE_URL` | PostgreSQL connection string |
-| `PORT` | HTTP port (default 3000) |
-| `JWT_ACCESS_KEY` | Strong secret for access tokens |
-| `JWT_ACCESS_EXPIRY` | Access token lifetime (e.g. 10m) |
-| `JWT_REFRESH_KEY` | Different strong secret for refresh tokens |
-| `JWT_REFRESH_EXPIRY` | Refresh token lifetime (e.g. 7d) |
-| `JWT_ISSUER` | JWT issuer |
-| `ALLOW_MANUAL_DEPOSITS` | Must remain false in production; enables the development-only manual credit endpoint when true |
+| `MPESA_ENVIRONMENT` | `sandbox` or `production` |
+| `MPESA_CONSUMER_KEY` | Daraja consumer key |
+| `MPESA_CONSUMER_SECRET` | Daraja consumer secret |
+| `MPESA_SHORTCODE` | PayBill shortcode |
+| `MPESA_PASSKEY` | Lipa na M-Pesa Online passkey |
+| `MPESA_CALLBACK_URL` | Public HTTPS callback endpoint, without the token query parameter |
+| `MPESA_CALLBACK_TOKEN` | Long random callback URL secret |
 
-Never commit `.env` or production secrets. Use your hosting provider's secret manager.
+The API obtains an OAuth access token, initiates an STK Push and stores the payment as pending. A successful callback credits the wallet through the same database transaction that marks the payment successful. Duplicate callbacks are handled idempotently; amount/receipt mismatches are placed in review. The callback token is a shared-secret safeguard, not a cryptographic Safaricom signature. Use HTTPS, restrict callback ingress at the edge where feasible, reconcile against Daraja transaction status, and do not rely on callback payload alone for high-value production settlement.
 
-## Authentication
+### Initiate STK Push
 
-All protected routes require `Authorization: Bearer <access-token>`.
+Authenticated request:
 
-### Register
-
-`POST /api/auth/register/`
+`POST /api/mpesa/stk-push/`
 
 ```json
-{ "firstName": "Jane", "lastName": "Doe", "email": "jane@example.com", "password": "StrongPass1!" }
+{ "phoneNumber": "254712345678", "amount": 100 }
 ```
 
-### Login
+The amount is whole KES. Response contains a payment reference and CheckoutRequestID. The customer must approve the prompt on their handset.
 
-`POST /api/auth/login/`
+### Check payment status
 
-```json
-{ "email": "jane@example.com", "password": "StrongPass1!" }
-```
+Authenticated request:
 
-### Refresh access token
+`GET /api/mpesa/payments/{reference}/`
 
-`POST /api/auth/refresh-token/`
+A payment remains `PENDING` until the callback is received and processed. A failed callback marks it `FAILED`; inconsistent payment metadata is held as `REVIEW`.
 
-```json
-{ "token": "<refresh-token>" }
-```
+### Callback
 
-## Wallet endpoints
+Configure the public endpoint as `https://your-api.example.com/api/mpesa/callback/`. The service appends the configured callback token as a query parameter when initiating each STK Push. The callback endpoint is public to Safaricom but protected by that unguessable token.
+
+## Authentication and wallet routes
+
+All wallet and payment-status routes require `Authorization: Bearer <access-token>`.
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
-| POST | `/api/wallet/` | Create wallet (passphrase required, minimum 8 characters) |
-| GET | `/api/wallet/` | Get own wallet and available ledger balance |
+| POST | `/api/auth/register/` | Register |
+| POST | `/api/auth/login/` | Login |
+| POST | `/api/auth/refresh-token/` | Refresh access token |
+| POST | `/api/wallet/` | Create wallet |
+| GET | `/api/wallet/` | Read wallet and balance |
 | PATCH | `/api/wallet/` | Change wallet passphrase |
-| DELETE | `/api/wallet/` | Close wallet; only permitted with zero balance |
-| POST | `/api/wallet/deposit/` | Development-only manual credit; disabled unless explicitly enabled |
-| POST | `/api/wallet/withdraw/` | Withdraw after passphrase verification |
-| POST | `/api/wallet/transfer/` | Transfer to another wallet address |
-| GET | `/api/wallet/transactions/?page=1&limit=20` | Paginated transaction history |
+| DELETE | `/api/wallet/` | Close zero-balance wallet |
+| POST | `/api/wallet/withdraw/` | Withdraw |
+| POST | `/api/wallet/transfer/` | Transfer to another wallet |
+| GET | `/api/wallet/transactions/?page=1&limit=20` | Transaction history |
+| POST | `/api/mpesa/stk-push/` | Initiate M-Pesa deposit |
+| GET | `/api/mpesa/payments/{reference}/` | Check payment status |
 
-### Create wallet
-
-```json
-{ "passphrase": "WalletPassphrase1!" }
-```
-
-### Withdraw
-
-```json
-{ "amount": 250.00, "passphrase": "WalletPassphrase1!" }
-```
-
-### Transfer
-
-`POST /api/wallet/transfer/`
-
-```json
-{ "recipientAddress": "RECIPIENT_WALLET_ADDRESS", "amount": 125.50, "passphrase": "WalletPassphrase1!" }
-```
-
-Transfers create matching debit and credit ledger entries inside a serializable database transaction. Amounts are stored as PostgreSQL `DECIMAL(18,2)` and validated to a maximum of two decimal places. The API currently reports balances in KES.
+Manual deposits remain disabled unless explicitly enabled for local development. Do not enable them in production.
 
 ## Deployment
 
-Deploy the API as a Docker web service or Bun service with a managed PostgreSQL database. Set all environment variables in the hosting dashboard, use a persistent managed database, and configure the health-check path as `/health`. Run migrations during release/deploy, not while building the container.
+Deploy as a Docker web service with a managed PostgreSQL database. Configure all secrets in the hosting provider, apply migrations during release/deploy, and use `/health` as the health-check path.
 
-## Important production work still required
+## Remaining production requirements
 
-- Payment-provider integration and signed, idempotent webhook processing for deposits
-- Refresh-token rotation and revocation/session storage
-- Audit log, reconciliation and alerting
-- Automated integration/concurrency tests against PostgreSQL
-- KYC/AML, fraud controls, limits and compliance appropriate to the operating jurisdiction
+- Safaricom production credentials, callback URL verification and transaction-status reconciliation
+- Refresh-token rotation/revocation and persistent session management
+- Automated PostgreSQL integration, concurrency and payment callback tests
+- Audit logs, reconciliation, alerting, fraud controls, limits and KYC/AML compliance
