@@ -29,3 +29,11 @@ export const mpesaStkRateLimiter = rateLimit({
   legacyHeaders: false,
   message: { message: "Too many M-Pesa payment requests. Please try again later." },
 });
+
+export const walletMutationRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { message: "Too many wallet operations. Please try again later." },
+});
