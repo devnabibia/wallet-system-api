@@ -1,238 +1,130 @@
 # Wallet System API
 
-The Wallet System API is a robust and secure financial transactions management system. It provides a set of endpoints to create and manage user wallets, process credit and debit transactions, handle webhooks, and ensure the integrity and security of financial operations.
+A TypeScript, Express, Prisma and PostgreSQL wallet API. It supports user authentication, wallet lifecycle management, ledger-based balances, withdrawals, wallet-to-wallet transfers and paginated transaction history.
 
-# Setup
+> **Financial safety:** this project is an API foundation, not a licensed payment institution. Before handling real customer funds, integrate a regulated payment provider, verify provider webhooks, add operational reconciliation and obtain the required legal/compliance reviews. Client-facing manual deposits are disabled by default.
 
-Start the database:
+## Stack
+
+- Bun + TypeScript
+- Express 4
+- PostgreSQL + Prisma
+- Argon2 password/passphrase hashing
+- JWT access and refresh tokens
+- Request validation and rate limiting
+
+## Run locally
+
+1. Copy `.env.sample` to `.env` and set strong, different JWT secrets.
+2. Start PostgreSQL:
 
 ```bash
-docker compose up --force-recreate -d
+docker compose up -d
 ```
 
-Install [Bun](https://bun.sh)
-
-```
-curl -fsSL https://bun.sh/install | bash
-```
-
-To install dependencies:
+3. Install and generate Prisma Client:
 
 ```bash
 bun install
+bunx prisma generate
+bunx prisma migrate deploy
 ```
 
-To run:
+4. Start the API:
 
 ```bash
 bun run dev
 ```
 
-# Api Docs
+The API listens on `http://localhost:3000`. Health check: `GET /health`.
+
+## Environment
+
+| Variable | Description |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection string |
+| `PORT` | HTTP port (default 3000) |
+| `JWT_ACCESS_KEY` | Strong secret for access tokens |
+| `JWT_ACCESS_EXPIRY` | Access token lifetime (e.g. 10m) |
+| `JWT_REFRESH_KEY` | Different strong secret for refresh tokens |
+| `JWT_REFRESH_EXPIRY` | Refresh token lifetime (e.g. 7d) |
+| `JWT_ISSUER` | JWT issuer |
+| `ALLOW_MANUAL_DEPOSITS` | Must remain false in production; enables the development-only manual credit endpoint when true |
+
+Never commit `.env` or production secrets. Use your hosting provider's secret manager.
 
 ## Authentication
 
+All protected routes require `Authorization: Bearer <access-token>`.
+
 ### Register
 
-**Endpoint:** `POST /api/auth/register/`
-
-Registers a new user.
-
-**Request:**
+`POST /api/auth/register/`
 
 ```json
-{
-  "email": "mail@mail.com",
-  "password": "123456"
-}
-```
-
-**Response:**
-
-```json
-{
-  "tokens": {
-    "access": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-    "refresh": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-  }
-}
+{ "firstName": "Jane", "lastName": "Doe", "email": "jane@example.com", "password": "StrongPass1!" }
 ```
 
 ### Login
 
-**Endpoint:** `POST /api/auth/login/`
-
-Logs in a user.
-
-**Request:**
+`POST /api/auth/login/`
 
 ```json
-{
-  "email": "mail@mail.com",
-  "password": "123456-"
-}
+{ "email": "jane@example.com", "password": "StrongPass1!" }
 ```
 
-**Response:**
+### Refresh access token
+
+`POST /api/auth/refresh-token/`
 
 ```json
-{
-  "tokens": {
-    "access": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-    "refresh": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-  }
-}
+{ "token": "<refresh-token>" }
 ```
 
-### Refresh Token
+## Wallet endpoints
 
-**Endpoint:** `POST /api/auth/refresh-token/`
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| POST | `/api/wallet/` | Create wallet (passphrase required, minimum 8 characters) |
+| GET | `/api/wallet/` | Get own wallet and available ledger balance |
+| PATCH | `/api/wallet/` | Change wallet passphrase |
+| DELETE | `/api/wallet/` | Close wallet; only permitted with zero balance |
+| POST | `/api/wallet/deposit/` | Development-only manual credit; disabled unless explicitly enabled |
+| POST | `/api/wallet/withdraw/` | Withdraw after passphrase verification |
+| POST | `/api/wallet/transfer/` | Transfer to another wallet address |
+| GET | `/api/wallet/transactions/?page=1&limit=20` | Paginated transaction history |
 
-Refreshes the access token.
-
-**Request:**
+### Create wallet
 
 ```json
-{
-  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-}
+{ "passphrase": "WalletPassphrase1!" }
 ```
 
-**Response:**
+### Withdraw
 
 ```json
-{
-  "tokens": {
-    "access": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-    "refresh": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-  }
-}
+{ "amount": 250.00, "passphrase": "WalletPassphrase1!" }
 ```
 
-## Wallet
+### Transfer
 
-### Create Wallet
-
-**Endpoint:** `POST /api/wallet/`
-
-Creates a new wallet.
-
-**Request:**
+`POST /api/wallet/transfer/`
 
 ```json
-{
-  "passphrase": "buttercup"
-}
+{ "recipientAddress": "RECIPIENT_WALLET_ADDRESS", "amount": 125.50, "passphrase": "WalletPassphrase1!" }
 ```
 
-**Response:**
+Transfers create matching debit and credit ledger entries inside a serializable database transaction. Amounts are validated to a maximum of two decimal places. The API currently reports balances in KES.
 
-```json
-{
-  "id": "0461a08e-2ab4-49de-8f84-175be316534f",
-  "createdAt": "2024-01-17T07:03:08.781Z",
-  "updatedAt": "2024-01-17T07:03:08.781Z",
-  "userId": "c2635150-2bb2-4e9e-b5b1-ba951fe2d49f",
-  "address": "04F311E2D6"
-}
-```
+## Deployment
 
-### Get Wallet
+Deploy the API as a Docker web service or Bun service with a managed PostgreSQL database. Set all environment variables in the hosting dashboard, use a persistent managed database, and configure the health-check path as `/health`. Run migrations during release/deploy, not while building the container.
 
-**Endpoint:** `GET /api/wallet/`
+## Important production work still required
 
-Retrieves wallet information.
-
-**Response:**
-
-```json
-{
-  "id": "0461a08e-2ab4-49de-8f84-175be316534f",
-  "createdAt": "2024-01-17T07:03:08.781Z",
-  "updatedAt": "2024-01-17T07:13:24.663Z",
-  "userId": "c2635150-2bb2-4e9e-b5b1-ba951fe2d49f",
-  "address": "04F311E2D6",
-  "balance": 2000
-}
-```
-
-### Update Wallet
-
-**Endpoint:** `PATCH /api/wallet/`
-
-Updates wallet information.
-
-**Request:**
-
-```json
-{
-  "passphrase": "something-nice"
-}
-```
-
-**Response:**
-
-```json
-{
-  "id": "0461a08e-2ab4-49de-8f84-175be316534f",
-  "createdAt": "2024-01-17T07:03:08.781Z",
-  "updatedAt": "2024-01-17T07:13:24.663Z",
-  "userId": "c2635150-2bb2-4e9e-b5b1-ba951fe2d49f",
-  "address": "04F311E2D6"
-}
-```
-
-### Delete Wallet
-
-**Endpoint:** `DELETE /api/wallet/`
-
-Deletes the user's wallet.
-
-### Wallet Deposit
-
-**Endpoint:** `POST /api/wallet/deposit/`
-
-Deposits funds into the wallet.
-
-**Request:**
-
-```json
-{
-  "amount": 100
-}
-```
-
-**Response:**
-
-```json
-{
-  "balance": 2100
-}
-```
-
-### Wallet Withdrawal
-
-**Endpoint:** `POST /api/wallet/withdraw/`
-
-Withdraws funds from the wallet.
-
-**Request:**
-
-```json
-{
-  "amount": 300,
-  "passphrase": "something-nice"
-}
-```
-
-**Response:**
-
-```json
-{
-  "balance": 1500
-}
-```
-
----
-
-This documentation provides a comprehensive guide on using the Wallet System API. For more details on each endpoint, refer to the respective sections.
+- Payment-provider integration and signed, idempotent webhook processing for deposits
+- Refresh-token rotation and revocation/session storage
+- Audit log, reconciliation and alerting
+- Automated integration/concurrency tests against PostgreSQL
+- KYC/AML, fraud controls, limits and compliance appropriate to the operating jurisdiction
+- Review monetary storage: the current legacy schema uses floating-point transaction amounts; migrate to fixed-precision decimal/minor units before processing real funds
