@@ -7,7 +7,7 @@ import { buildDarajaPassword, darajaTimestamp, normalizeKenyanPhone } from "../h
 type StkInput = { userId: string; phoneNumber: string; amount: number };
 
 export class MpesaService {
-  private readonly prisma = new PrismaService();
+  constructor(private readonly prisma: PrismaService = new PrismaService()) {}
 
   private config() {
     const required = ["MPESA_CONSUMER_KEY", "MPESA_CONSUMER_SECRET", "MPESA_SHORTCODE", "MPESA_PASSKEY", "MPESA_CALLBACK_URL", "MPESA_CALLBACK_TOKEN"];
