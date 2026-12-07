@@ -17,10 +17,19 @@ export class WalletService {
   }
 
   private validateAmount(amount: number) {
-    if (!Number.isFinite(amount) || amount <= 0 || !Number.isSafeInteger(Math.round(amount * 100))) {
+    const cents = amount * 100;
+    const roundedCents = Math.round(cents);
+    // Allow tiny IEEE-754 representation noise, but never silently round a
+    // caller-supplied amount that contains more than two decimal places.
+    if (
+      !Number.isFinite(amount) ||
+      amount <= 0 ||
+      !Number.isSafeInteger(roundedCents) ||
+      Math.abs(cents - roundedCents) > 1e-8
+    ) {
       throw new HttpException(400, "amount must be a positive number with up to two decimal places");
     }
-    return Math.round(amount * 100) / 100;
+    return roundedCents / 100;
   }
 
   private async balanceFor(tx: Prisma.TransactionClient | PrismaService, walletId: string) {
