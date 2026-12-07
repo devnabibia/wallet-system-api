@@ -28,5 +28,7 @@ jobs:
         run: bunx prisma generate
       - name: Validate Prisma schema
         run: bunx prisma validate
+      - name: Run automated tests
+        run: bun test
       - name: Build TypeScript
         run: bun run build
