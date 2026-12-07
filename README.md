@@ -35,7 +35,7 @@ Create an app in the [Safaricom Daraja developer portal](https://developer.safar
 | `MPESA_CALLBACK_URL` | Public HTTPS callback endpoint, without the token query parameter |
 | `MPESA_CALLBACK_TOKEN` | Long random callback URL secret |
 
-The API obtains an OAuth access token, initiates an STK Push and stores the payment as pending. Before a successful callback can credit a wallet, the service queries Daraja's STK Push Query endpoint and confirms the same CheckoutRequestID has a successful ResultCode. It then checks the callback amount and receipt and credits the wallet in the same database transaction that marks the payment successful. Duplicate callbacks are handled idempotently; incomplete or inconsistent metadata is held in review. Daraja query failures leave the payment pending so it can be retried or reconciled. The callback token is a shared-secret safeguard, not a cryptographic Safaricom signature. Use HTTPS, restrict callback ingress at the edge where feasible, and add independent reconciliation/monitoring before handling live customer funds. STK timestamps are generated in the Africa/Nairobi timezone.
+The API obtains an OAuth access token, initiates an STK Push and stores the payment as pending. Before a successful callback can credit a wallet, the service queries Daraja's STK Push Query endpoint and confirms the same CheckoutRequestID has a successful ResultCode. It then checks the callback amount and receipt and credits the wallet in the same database transaction that marks the payment successful. Duplicate callbacks are handled idempotently; incomplete or inconsistent metadata is held in review. Daraja query failures leave the payment pending so it can be retried or reconciled. A scheduled reconciliation command (`bun run reconcile:mpesa`) checks pending requests that have a CheckoutRequestID. Confirmed failures are marked failed; query-confirmed successes without callback receipt metadata are moved to `REVIEW` and are never credited automatically. A later valid callback can still complete a `REVIEW` payment after its amount and receipt are checked. Schedule this command with your hosting provider's cron-job feature (for example, every 5 minutes), and alert on non-zero exit codes or payments remaining in `REVIEW`. The callback token is a shared-secret safeguard, not a cryptographic Safaricom signature. Use HTTPS, restrict callback ingress at the edge where feasible, and add independent reconciliation/monitoring before handling live customer funds. STK timestamps are generated in the Africa/Nairobi timezone.
 
 ### Initiate STK Push
 
@@ -88,7 +88,7 @@ Deploy as a Docker web service with a managed PostgreSQL database. Configure all
 
 ## Remaining production requirements
 
-- Safaricom production credentials, callback URL verification and transaction-status reconciliation
+- Safaricom production credentials, callback URL verification and monitoring of the scheduled `reconcile:mpesa` job and `REVIEW` payments
 - Refresh-token rotation/revocation and persistent session management
 - Automated PostgreSQL integration, concurrency and payment callback tests
 - Audit logs, reconciliation, alerting, fraud controls, limits and KYC/AML compliance
