@@ -17,8 +17,20 @@ export const validator = (options: IValidatorOptions) => {
       if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
         return res.status(HTTP_STATUS_BAD_REQUEST).json({ message: "request body must be a JSON object" });
       }
-      const dto = options.dto as Record<string, any>;
-      for (const key of Object.keys(req.body)) dto[key] = req.body[key];
+
+      // Routers configure one DTO template at startup. Create a fresh instance
+      // for every request so concurrent requests cannot overwrite each other's
+      // values or retain fields from an earlier request.
+      const dto = Object.create(Object.getPrototypeOf(options.dto)) as Record<string, unknown>;
+      for (const [key, value] of Object.entries(req.body)) {
+        Object.defineProperty(dto, key, {
+          value,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+      }
+
       await validateOrReject(dto, {
         validationError: { target: false, value: false },
         forbidUnknownValues: true,
