@@ -9,6 +9,7 @@ A TypeScript, Express, Prisma and PostgreSQL wallet API. It supports user authen
 - Bun + TypeScript
 - Express 4
 - PostgreSQL + Prisma
+- Decimal(18,2) transaction amounts
 - Argon2 password/passphrase hashing
 - JWT access and refresh tokens
 - Request validation and rate limiting
@@ -114,7 +115,7 @@ All protected routes require `Authorization: Bearer <access-token>`.
 { "recipientAddress": "RECIPIENT_WALLET_ADDRESS", "amount": 125.50, "passphrase": "WalletPassphrase1!" }
 ```
 
-Transfers create matching debit and credit ledger entries inside a serializable database transaction. Amounts are validated to a maximum of two decimal places. The API currently reports balances in KES.
+Transfers create matching debit and credit ledger entries inside a serializable database transaction. Amounts are stored as PostgreSQL `DECIMAL(18,2)` and validated to a maximum of two decimal places. The API currently reports balances in KES.
 
 ## Deployment
 
@@ -127,4 +128,3 @@ Deploy the API as a Docker web service or Bun service with a managed PostgreSQL 
 - Audit log, reconciliation and alerting
 - Automated integration/concurrency tests against PostgreSQL
 - KYC/AML, fraud controls, limits and compliance appropriate to the operating jurisdiction
-- Review monetary storage: the current legacy schema uses floating-point transaction amounts; migrate to fixed-precision decimal/minor units before processing real funds
