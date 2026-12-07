@@ -109,11 +109,7 @@ export class MpesaService {
     if (!stk?.CheckoutRequestID || typeof stk.ResultCode !== "number") throw new HttpException(400, "invalid M-Pesa callback");
     const payment = await this.prisma.mpesaPayment.findUnique({ where: { checkoutRequestId: stk.CheckoutRequestID } });
     if (!payment || payment.status !== "PENDING") return { ResultCode: 0, ResultDesc: "Callback already processed or payment not found" };
-    if (stk.ResultCode !== 0) {
-      await this.prisma.mpesaPayment.update({ where: { id: payment.id }, data: { status: "FAILED", resultDescription: String(stk.ResultDesc || "Payment failed").slice(0, 500) } });
-      return { ResultCode: 0, ResultDesc: "Accepted" };
-    }
-    // Never credit a wallet from callback metadata alone. Confirm this exact
+    // Never trust callback success or failure metadata alone. Confirm this exact
     // CheckoutRequestID with Daraja before processing the callback.
     let verification: { ResultCode?: string | number; ResultDesc?: string };
     try {
@@ -122,14 +118,15 @@ export class MpesaService {
       // Leave it pending so a retry or reconciliation can verify it later.
       return { ResultCode: 0, ResultDesc: "Verification temporarily unavailable; callback may be retried" };
     }
+    if (verification.ResultCode === undefined || verification.ResultCode === null) {
+      return { ResultCode: 0, ResultDesc: "Daraja has not returned a final payment result" };
+    }
     if (String(verification.ResultCode) !== "0") {
-      if (verification.ResultCode !== undefined && verification.ResultCode !== null) {
-        await this.prisma.mpesaPayment.update({
-          where: { id: payment.id },
-          data: { status: "FAILED", resultDescription: String(verification.ResultDesc || "Daraja reports payment was not completed").slice(0, 500) },
-        });
-      }
-      return { ResultCode: 0, ResultDesc: "Daraja has not confirmed a successful payment" };
+      await this.prisma.mpesaPayment.update({
+        where: { id: payment.id },
+        data: { status: "FAILED", resultDescription: String(verification.ResultDesc || "Daraja reports payment was not completed").slice(0, 500) },
+      });
+      return { ResultCode: 0, ResultDesc: "Accepted" };
     }
 
     const items = stk.CallbackMetadata?.Item || [];
