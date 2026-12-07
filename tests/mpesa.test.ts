@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { MpesaService } from "../src/services/mpesa.service";
 import { darajaTimestamp, normalizeKenyanPhone, buildDarajaPassword } from "../src/helpers/mpesa.helper";
 import { validate } from "class-validator";
 import { MpesaStkPushDto } from "../src/dto/mpesa.dto";
