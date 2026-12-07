@@ -66,6 +66,7 @@ export class MpesaService {
     const password = buildDarajaPassword(c.shortcode, c.passkey, timestamp);
     const reference = crypto.randomBytes(16).toString("hex").toUpperCase();
     const payment = await this.prisma.mpesaPayment.create({ data: { walletId: wallet.id, reference, phoneNumber: phone, amount: new Prisma.Decimal(input.amount), status: "PENDING" } });
+    let result: { ResponseCode?: string; ResponseDescription?: string; MerchantRequestID?: string; CheckoutRequestID?: string; errorMessage?: string };
     try {
       const token = await this.accessToken();
       const response = await fetch(c.baseUrl + "/mpesa/stkpush/v1/processrequest", {
@@ -73,19 +74,43 @@ export class MpesaService {
         body: JSON.stringify({
           BusinessShortCode: c.shortcode, Password: password, Timestamp: timestamp,
           TransactionType: "CustomerPayBillOnline", Amount: input.amount, PartyA: phone,
-          PartyB: c.shortcode, PhoneNumber: phone, CallBackURL: c.callbackUrl + (c.callbackUrl.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(c.callbackToken),
+          PartyB: c.shortcode, PhoneNumber: phone,
+          CallBackURL: c.callbackUrl + (c.callbackUrl.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(c.callbackToken),
           AccountReference: reference.slice(0, 12), TransactionDesc: "Wallet deposit",
         }),
       });
-      const result = await response.json() as { ResponseCode?: string; ResponseDescription?: string; MerchantRequestID?: string; CheckoutRequestID?: string; errorMessage?: string };
-      if (!response.ok || result.ResponseCode !== "0" || !result.CheckoutRequestID) throw new Error(result.errorMessage || result.ResponseDescription || "STK Push was rejected");
-      await this.prisma.mpesaPayment.update({ where: { id: payment.id }, data: { merchantRequestId: result.MerchantRequestID, checkoutRequestId: result.CheckoutRequestID } });
-      return { reference, checkoutRequestId: result.CheckoutRequestID, message: result.ResponseDescription || "STK prompt sent. Complete payment on your phone.", status: "PENDING" };
+      result = await response.json() as typeof result;
+      if (!response.ok || result.ResponseCode !== "0" || !result.CheckoutRequestID) {
+        await this.prisma.mpesaPayment.update({
+          where: { id: payment.id },
+          data: { status: "FAILED", resultDescription: String(result.errorMessage || result.ResponseDescription || "STK Push was rejected").slice(0, 500) },
+        });
+        throw new HttpException(502, result.errorMessage || result.ResponseDescription || "STK Push was rejected");
+      }
     } catch (error) {
-      await this.prisma.mpesaPayment.update({ where: { id: payment.id }, data: { status: "FAILED" } });
       if (error instanceof HttpException) throw error;
-      throw new HttpException(502, error instanceof Error ? error.message : "Unable to initiate M-Pesa payment");
+      // A transport failure is ambiguous: Safaricom may have accepted the
+      // request even though this API did not receive its response.
+      await this.prisma.mpesaPayment.update({
+        where: { id: payment.id },
+        data: { status: "REVIEW", resultDescription: "STK initiation outcome is unknown; check Daraja before retrying" },
+      }).catch(() => undefined);
+      throw new HttpException(502, "Unable to confirm whether Safaricom accepted the STK request; payment is under review");
     }
+
+    try {
+      await this.prisma.mpesaPayment.update({
+        where: { id: payment.id },
+        data: { merchantRequestId: result.MerchantRequestID, checkoutRequestId: result.CheckoutRequestID },
+      });
+    } catch {
+      await this.prisma.mpesaPayment.update({
+        where: { id: payment.id },
+        data: { status: "REVIEW", resultDescription: "Safaricom accepted STK request but request identifiers could not be saved; manual reconciliation required" },
+      }).catch(() => undefined);
+      throw new HttpException(503, "Safaricom accepted the request but its identifiers could not be saved; payment requires review");
+    }
+    return { reference, checkoutRequestId: result.CheckoutRequestID, message: result.ResponseDescription || "STK prompt sent. Complete payment on your phone.", status: "PENDING" };
   }
 
   async callback(token: unknown, body: any) {
