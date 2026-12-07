@@ -2,6 +2,7 @@ import * as crypto from "crypto";
 import { Prisma, TransactionStatus, TransactionType } from "@prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import { HttpException } from "../exceptions/http.exception";
+import { buildDarajaPassword, darajaTimestamp, normalizeKenyanPhone } from "../helpers/mpesa.helper";
 
 type StkInput = { userId: string; phoneNumber: string; amount: number };
 
@@ -35,14 +36,14 @@ export class MpesaService {
 
   private async queryStk(checkoutRequestId: string) {
     const c = this.config();
-    const timestamp = this.timestamp();
+    const timestamp = darajaTimestamp();
     const token = await this.accessToken();
     const response = await fetch(c.baseUrl + "/mpesa/stkpushquery/v1/query", {
       method: "POST",
       headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
       body: JSON.stringify({
         BusinessShortCode: c.shortcode,
-        Password: this.stkPassword(c.shortcode, c.passkey, timestamp),
+        Password: buildDarajaPassword(c.shortcode, c.passkey, timestamp),
         Timestamp: timestamp,
         CheckoutRequestID: checkoutRequestId,
       }),
