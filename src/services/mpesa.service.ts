@@ -34,7 +34,7 @@ export class MpesaService {
     if (!Number.isInteger(input.amount) || input.amount < 1 || input.amount > 250000) throw new HttpException(400, "M-Pesa amount must be a whole KES amount between 1 and 250000");
     const wallet = await this.prisma.wallet.findFirst({ where: { userId: input.userId, deletedAt: null } });
     if (!wallet) throw new HttpException(404, "wallet not found");
-    const phone = input.phoneNumber.replace(/^\\+/, "").replace(/^0/, "254");
+    const phone = input.phoneNumber.replace(/^\+/, "").replace(/^0/, "254");
     if (!/^2547\\d{8}$/.test(phone)) throw new HttpException(400, "use a valid Kenyan mobile number");
     const c = this.config();
     const timestamp = new Date().toISOString().replace(/[-:TZ.]/g, "").slice(0, 14);
