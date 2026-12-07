@@ -96,7 +96,7 @@ export class MpesaService {
     const stk = body?.Body?.stkCallback;
     if (!stk?.CheckoutRequestID || typeof stk.ResultCode !== "number") throw new HttpException(400, "invalid M-Pesa callback");
     const payment = await this.prisma.mpesaPayment.findUnique({ where: { checkoutRequestId: stk.CheckoutRequestID } });
-    if (!payment || payment.status !== "PENDING") return { ResultCode: 0, ResultDesc: "Callback already processed or payment not found" };
+    if (!payment || !["PENDING", "REVIEW"].includes(payment.status)) return { ResultCode: 0, ResultDesc: "Callback already processed or payment not found" };
     // Never trust callback success or failure metadata alone. Confirm this exact
     // CheckoutRequestID with Daraja before processing the callback.
     let verification: { ResultCode?: string | number; ResultDesc?: string };
@@ -111,7 +111,7 @@ export class MpesaService {
     }
     if (String(verification.ResultCode) !== "0") {
       await this.prisma.mpesaPayment.update({
-        where: { id: payment.id },
+        where: { id: payment.id, status: { in: ["PENDING", "REVIEW"] } },
         data: { status: "FAILED", resultDescription: String(verification.ResultDesc || "Daraja reports payment was not completed").slice(0, 500) },
       });
       return { ResultCode: 0, ResultDesc: "Accepted" };
@@ -122,20 +122,73 @@ export class MpesaService {
     const paidAmount = Number(value("Amount"));
     const receipt = value("MpesaReceiptNumber");
     if (!receipt || !Number.isFinite(paidAmount) || paidAmount !== Number(payment.amount)) {
-      await this.prisma.mpesaPayment.update({ where: { id: payment.id }, data: { status: "REVIEW", resultDescription: "Daraja confirmed success but callback amount or receipt was missing or mismatched" } });
+      await this.prisma.mpesaPayment.update({ where: { id: payment.id, status: { in: ["PENDING", "REVIEW"] } }, data: { status: "REVIEW", resultDescription: "Daraja confirmed success but callback amount or receipt was missing or mismatched" } });
       return { ResultCode: 0, ResultDesc: "Accepted for review" };
     }
     try {
       await this.prisma.$transaction(async (tx) => {
         const current = await tx.mpesaPayment.findUnique({ where: { id: payment.id } });
-        if (!current || current.status !== "PENDING") return;
+        if (!current || !["PENDING", "REVIEW"].includes(current.status)) return;
         await tx.transaction.create({ data: { walletId: current.walletId, reference: current.reference, amount: current.amount, type: TransactionType.CREDIT, status: TransactionStatus.SUCCESSFUL } });
         await tx.mpesaPayment.update({ where: { id: current.id }, data: { status: "SUCCESSFUL", mpesaReceiptNumber: String(receipt), resultDescription: String(stk.ResultDesc || "Success").slice(0, 500) } });
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error;
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        const settled = await this.prisma.mpesaPayment.findUnique({ where: { id: payment.id }, select: { status: true } });
+        if (settled?.status !== "SUCCESSFUL") throw error;
+      } else {
+        throw error;
+      }
     }
     return { ResultCode: 0, ResultDesc: "Accepted" };
+  }
+
+
+  /**
+   * Run from a scheduled job (for example, every 5 minutes). Query-only success
+   * cannot safely credit a wallet because STK Push Query does not provide the
+   * receipt metadata used by the ledger; it is moved to REVIEW until the
+   * callback supplies and validates that metadata.
+   */
+  async reconcilePendingPayments(limit = 100) {
+    const pending = await this.prisma.mpesaPayment.findMany({
+      where: { status: "PENDING", checkoutRequestId: { not: null } },
+      orderBy: { createdAt: "asc" },
+      take: Math.min(Math.max(Math.trunc(limit), 1), 500),
+      select: { id: true, checkoutRequestId: true },
+    });
+    const summary = { checked: 0, failed: 0, needsReview: 0, stillPending: 0, errors: 0 };
+    for (const payment of pending) {
+      if (!payment.checkoutRequestId) continue;
+      summary.checked++;
+      try {
+        const result = await this.queryStk(payment.checkoutRequestId);
+        if (result.ResultCode === undefined || result.ResultCode === null) {
+          summary.stillPending++;
+          continue;
+        }
+        if (String(result.ResultCode) !== "0") {
+          const updated = await this.prisma.mpesaPayment.updateMany({
+            where: { id: payment.id, status: "PENDING" },
+            data: { status: "FAILED", resultDescription: String(result.ResultDesc || "Daraja reports payment was not completed").slice(0, 500) },
+          });
+          if (updated.count) summary.failed++;
+        } else {
+          const updated = await this.prisma.mpesaPayment.updateMany({
+            where: { id: payment.id, status: "PENDING" },
+            data: { status: "REVIEW", resultDescription: "Daraja confirms payment success; awaiting callback receipt metadata" },
+          });
+          if (updated.count) summary.needsReview++;
+        }
+      } catch {
+        summary.errors++;
+      }
+    }
+    return summary;
+  }
+
+  async disconnect() {
+    await this.prisma.$disconnect();
   }
 
   async status(userId: string, reference: string) {
