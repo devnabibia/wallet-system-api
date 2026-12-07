@@ -59,11 +59,12 @@ model Transaction {
 
   walletId  String            @db.Uuid
   wallet    Wallet            @relation(fields: [walletId], references: [id])
-  amount    Float             @db.DoublePrecision
-  reference String            @db.VarChar(20)
+  amount    Decimal           @db.Decimal(18, 2)
+  reference String            @db.VarChar(64)
   type      TransactionType
   status    TransactionStatus @default(PENDING)
 
-  @@index([walletId])
+  @@index([walletId, createdAt])
+  @@index([reference])
   @@map("transactions")
 }
