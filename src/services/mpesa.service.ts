@@ -66,9 +66,21 @@ export class MpesaService {
     const password = buildDarajaPassword(c.shortcode, c.passkey, timestamp);
     const reference = crypto.randomBytes(16).toString("hex").toUpperCase();
     const payment = await this.prisma.mpesaPayment.create({ data: { walletId: wallet.id, reference, phoneNumber: phone, amount: new Prisma.Decimal(input.amount), status: "PENDING" } });
+    let token: string;
+    try {
+      // Authentication happens before an STK request is submitted. If it fails,
+      // we know no customer prompt was sent, so this payment is safely FAILED.
+      token = await this.accessToken();
+    } catch (error) {
+      await this.prisma.mpesaPayment.update({
+        where: { id: payment.id },
+        data: { status: "FAILED", resultDescription: "Daraja authentication failed before STK submission" },
+      });
+      throw error;
+    }
+
     let result: { ResponseCode?: string; ResponseDescription?: string; MerchantRequestID?: string; CheckoutRequestID?: string; errorMessage?: string };
     try {
-      const token = await this.accessToken();
       const response = await fetch(c.baseUrl + "/mpesa/stkpush/v1/processrequest", {
         method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
         body: JSON.stringify({
