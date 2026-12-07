@@ -35,7 +35,7 @@ export class MpesaService {
     const wallet = await this.prisma.wallet.findFirst({ where: { userId: input.userId, deletedAt: null } });
     if (!wallet) throw new HttpException(404, "wallet not found");
     const phone = input.phoneNumber.replace(/^\+/, "").replace(/^0/, "254");
-    if (!/^254[17]\\d{8}$/.test(phone)) throw new HttpException(400, "use a valid Kenyan mobile number");
+    if (!/^254[17]\d{8}$/.test(phone)) throw new HttpException(400, "use a valid Kenyan mobile number");
     const c = this.config();
     const timestamp = new Date().toISOString().replace(/[-:TZ.]/g, "").slice(0, 14);
     const password = Buffer.from(c.shortcode + c.passkey + timestamp).toString("base64");
