@@ -4,8 +4,10 @@ import { AuthController } from "../controllers/auth.controller";
 import { LoginDto, RefreshTokenDto, RegisterDto } from "../dto/auth.dto";
 import { exceptionEscalator } from "../helpers/exception.helper";
 import { validator } from "../helpers/validator.helper";
+import { authRateLimiter } from "../middlewares/rate-limiter.middleware";
 
 export const authRouter = Router();
+authRouter.use(authRateLimiter);
 
 const authController = new AuthController();
 

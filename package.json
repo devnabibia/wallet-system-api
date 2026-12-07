@@ -5,8 +5,10 @@
   "scripts": {
     "dev": "bun run --watch src/main.ts",
     "build": "tsc --project tsconfig.json",
+    "test": "bun test",
     "migrate": "prisma migrate deploy && prisma generate",
-    "start": "bun run dist/src/main.js"
+    "start": "bun run dist/src/main.js",
+    "reconcile:mpesa": "bun run src/scripts/reconcile-mpesa.ts"
   },
   "devDependencies": {
     "@types/bun": "latest",
