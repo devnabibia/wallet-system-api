@@ -44,3 +44,78 @@ describe("M-Pesa STK request validation", () => {
     expect(await validate(dto)).not.toHaveLength(0);
   });
 });
+
+
+describe("M-Pesa callback processing", () => {
+  const originalFetch = globalThis.fetch;
+  const originalEnv = { ...process.env };
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    process.env = { ...originalEnv };
+  });
+
+  function configureDaraja() {
+    process.env.MPESA_ENVIRONMENT = "sandbox";
+    process.env.MPESA_CONSUMER_KEY = "test-key";
+    process.env.MPESA_CONSUMER_SECRET = "test-secret";
+    process.env.MPESA_SHORTCODE = "174379";
+    process.env.MPESA_PASSKEY = "test-passkey";
+    process.env.MPESA_CALLBACK_URL = "https://example.test/api/mpesa/callback/";
+    process.env.MPESA_CALLBACK_TOKEN = "a-long-test-callback-token";
+  }
+
+  test("rejects an invalid callback token before querying the database", async () => {
+    configureDaraja();
+    let databaseRead = false;
+    const fakePrisma = {
+      mpesaPayment: { findUnique: async () => { databaseRead = true; return null; } },
+    };
+    const service = new MpesaService(fakePrisma as any);
+    await expect(service.callback("wrong-token", {})).rejects.toThrow("unauthorized callback");
+    expect(databaseRead).toBe(false);
+  });
+
+  test("does not credit a wallet twice for an already successful callback", async () => {
+    configureDaraja();
+    let providerCalls = 0;
+    globalThis.fetch = (async () => {
+      providerCalls++;
+      throw new Error("should not contact Daraja for a settled payment");
+    }) as typeof fetch;
+    const fakePrisma = {
+      mpesaPayment: {
+        findUnique: async () => ({ id: "payment-1", status: "SUCCESSFUL" }),
+      },
+    };
+    const service = new MpesaService(fakePrisma as any);
+    const result = await service.callback("a-long-test-callback-token", {
+      Body: { stkCallback: { CheckoutRequestID: "ws_CO_test", ResultCode: 0 } },
+    });
+    expect(result.ResultCode).toBe(0);
+    expect(providerCalls).toBe(0);
+  });
+
+  test("does not credit when Daraja query verification fails", async () => {
+    configureDaraja();
+    let ledgerWrites = 0;
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      if (String(url).includes("/oauth/")) {
+        return new Response(JSON.stringify({ access_token: "test-access-token" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ResponseCode: "1", CheckoutRequestID: "ws_CO_test", errorMessage: "not verified" }), { status: 400 });
+    }) as typeof fetch;
+    const fakePrisma = {
+      mpesaPayment: {
+        findUnique: async () => ({ id: "payment-1", walletId: "wallet-1", reference: "REF1", amount: 100, status: "PENDING" }),
+      },
+      transaction: { create: async () => { ledgerWrites++; } },
+    };
+    const service = new MpesaService(fakePrisma as any);
+    const result = await service.callback("a-long-test-callback-token", {
+      Body: { stkCallback: { CheckoutRequestID: "ws_CO_test", ResultCode: 0, CallbackMetadata: { Item: [{ Name: "Amount", Value: 100 }, { Name: "MpesaReceiptNumber", Value: "QWE123" }] } } },
+    });
+    expect(result.ResultDesc).toContain("Verification temporarily unavailable");
+    expect(ledgerWrites).toBe(0);
+  });
+});
