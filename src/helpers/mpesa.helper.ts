@@ -1,7 +1,7 @@
 export function normalizeKenyanPhone(phoneNumber: string): string | null {
-  const compact = phoneNumber.replace(/^\\+/, "");
+  const compact = phoneNumber.replace(/^\+/, "");
   const normalized = compact.startsWith("0") ? "254" + compact.slice(1) : compact;
-  return /^254[17]\\d{8}$/.test(normalized) ? normalized : null;
+  return /^254[17]\d{8}$/.test(normalized) ? normalized : null;
 }
 
 export function darajaTimestamp(date: Date = new Date()): string {
