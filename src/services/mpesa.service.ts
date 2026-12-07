@@ -20,6 +20,43 @@ export class MpesaService {
     };
   }
 
+  private timestamp() {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Africa/Nairobi", year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+    }).formatToParts(new Date());
+    const part = (type: string) => parts.find((item) => item.type === type)?.value || "";
+    return part("year") + part("month") + part("day") + part("hour") + part("minute") + part("second");
+  }
+
+  private stkPassword(shortcode: string, passkey: string, timestamp: string) {
+    return Buffer.from(shortcode + passkey + timestamp).toString("base64");
+  }
+
+  private async queryStk(checkoutRequestId: string) {
+    const c = this.config();
+    const timestamp = this.timestamp();
+    const token = await this.accessToken();
+    const response = await fetch(c.baseUrl + "/mpesa/stkpushquery/v1/query", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        BusinessShortCode: c.shortcode,
+        Password: this.stkPassword(c.shortcode, c.passkey, timestamp),
+        Timestamp: timestamp,
+        CheckoutRequestID: checkoutRequestId,
+      }),
+    });
+    const result = await response.json() as {
+      ResponseCode?: string; CheckoutRequestID?: string; ResultCode?: string | number;
+      ResultDesc?: string; errorMessage?: string;
+    };
+    if (!response.ok || result.ResponseCode !== "0" || result.CheckoutRequestID !== checkoutRequestId) {
+      throw new HttpException(502, result.errorMessage || result.ResultDesc || "Unable to verify M-Pesa transaction with Daraja");
+    }
+    return result;
+  }
+
   private async accessToken() {
     const c = this.config();
     const auth = Buffer.from(c.key + ":" + c.secret).toString("base64");
@@ -76,12 +113,31 @@ export class MpesaService {
       await this.prisma.mpesaPayment.update({ where: { id: payment.id }, data: { status: "FAILED", resultDescription: String(stk.ResultDesc || "Payment failed").slice(0, 500) } });
       return { ResultCode: 0, ResultDesc: "Accepted" };
     }
+    // Never credit a wallet from callback metadata alone. Confirm this exact
+    // CheckoutRequestID with Daraja before processing the callback.
+    let verification: { ResultCode?: string | number; ResultDesc?: string };
+    try {
+      verification = await this.queryStk(stk.CheckoutRequestID);
+    } catch {
+      // Leave it pending so a retry or reconciliation can verify it later.
+      return { ResultCode: 0, ResultDesc: "Verification temporarily unavailable; callback may be retried" };
+    }
+    if (String(verification.ResultCode) !== "0") {
+      if (verification.ResultCode !== undefined && verification.ResultCode !== null) {
+        await this.prisma.mpesaPayment.update({
+          where: { id: payment.id },
+          data: { status: "FAILED", resultDescription: String(verification.ResultDesc || "Daraja reports payment was not completed").slice(0, 500) },
+        });
+      }
+      return { ResultCode: 0, ResultDesc: "Daraja has not confirmed a successful payment" };
+    }
+
     const items = stk.CallbackMetadata?.Item || [];
     const value = (name: string) => items.find((item: any) => item.Name === name)?.Value;
     const paidAmount = Number(value("Amount"));
     const receipt = value("MpesaReceiptNumber");
     if (!receipt || !Number.isFinite(paidAmount) || paidAmount !== Number(payment.amount)) {
-      await this.prisma.mpesaPayment.update({ where: { id: payment.id }, data: { status: "REVIEW", resultDescription: "Callback amount or receipt mismatch" } });
+      await this.prisma.mpesaPayment.update({ where: { id: payment.id }, data: { status: "REVIEW", resultDescription: "Daraja confirmed success but callback amount or receipt was missing or mismatched" } });
       return { ResultCode: 0, ResultDesc: "Accepted for review" };
     }
     try {
