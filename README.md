@@ -35,7 +35,7 @@ Create an app in the [Safaricom Daraja developer portal](https://developer.safar
 | `MPESA_CALLBACK_URL` | Public HTTPS callback endpoint, without the token query parameter |
 | `MPESA_CALLBACK_TOKEN` | Long random callback URL secret |
 
-The API obtains an OAuth access token, initiates an STK Push and stores the payment as pending. A successful callback credits the wallet through the same database transaction that marks the payment successful. Duplicate callbacks are handled idempotently; amount/receipt mismatches are placed in review. The callback token is a shared-secret safeguard, not a cryptographic Safaricom signature. Use HTTPS, restrict callback ingress at the edge where feasible, reconcile against Daraja transaction status, and do not rely on callback payload alone for high-value production settlement.
+The API obtains an OAuth access token, initiates an STK Push and stores the payment as pending. Before a successful callback can credit a wallet, the service queries Daraja's STK Push Query endpoint and confirms the same CheckoutRequestID has a successful ResultCode. It then checks the callback amount and receipt and credits the wallet in the same database transaction that marks the payment successful. Duplicate callbacks are handled idempotently; incomplete or inconsistent metadata is held in review. Daraja query failures leave the payment pending so it can be retried or reconciled. The callback token is a shared-secret safeguard, not a cryptographic Safaricom signature. Use HTTPS, restrict callback ingress at the edge where feasible, and add independent reconciliation/monitoring before handling live customer funds. STK timestamps are generated in the Africa/Nairobi timezone.
 
 ### Initiate STK Push
 
@@ -55,7 +55,7 @@ Authenticated request:
 
 `GET /api/mpesa/payments/{reference}/`
 
-A payment remains `PENDING` until the callback is received and processed. A failed callback marks it `FAILED`; inconsistent payment metadata is held as `REVIEW`.
+A payment remains `PENDING` until Daraja confirms the STK result and the callback is processed. A failed Daraja result marks it `FAILED`; missing or inconsistent amount/receipt metadata is held as `REVIEW`.
 
 ### Callback
 
