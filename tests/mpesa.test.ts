@@ -97,6 +97,24 @@ describe("M-Pesa callback processing", () => {
     expect(providerCalls).toBe(0);
   });
 
+
+  test("places an ambiguous STK network failure under review instead of marking it failed", async () => {
+    configureDaraja();
+    globalThis.fetch = (async () => { throw new Error("socket timeout"); }) as typeof fetch;
+    const updates: any[] = [];
+    const fakePrisma = {
+      wallet: { findFirst: async () => ({ id: "wallet-1" }) },
+      mpesaPayment: {
+        create: async () => ({ id: "payment-1" }),
+        update: async (args: any) => { updates.push(args.data); return {}; },
+      },
+    };
+    const service = new MpesaService(fakePrisma as any);
+    await expect(service.initiate({ userId: "user-1", phoneNumber: "0712345678", amount: 100 })).rejects.toThrow("under review");
+    expect(updates.at(-1).status).toBe("REVIEW");
+    expect(updates.at(-1).status).not.toBe("FAILED");
+  });
+
   test("does not credit when Daraja query verification fails", async () => {
     configureDaraja();
     let ledgerWrites = 0;
