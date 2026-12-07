@@ -21,19 +21,6 @@ export class MpesaService {
     };
   }
 
-  private timestamp() {
-    const parts = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Africa/Nairobi", year: "numeric", month: "2-digit", day: "2-digit",
-      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-    }).formatToParts(new Date());
-    const part = (type: string) => parts.find((item) => item.type === type)?.value || "";
-    return part("year") + part("month") + part("day") + part("hour") + part("minute") + part("second");
-  }
-
-  private stkPassword(shortcode: string, passkey: string, timestamp: string) {
-    return Buffer.from(shortcode + passkey + timestamp).toString("base64");
-  }
-
   private async queryStk(checkoutRequestId: string) {
     const c = this.config();
     const timestamp = darajaTimestamp();
@@ -72,11 +59,11 @@ export class MpesaService {
     if (!Number.isInteger(input.amount) || input.amount < 1 || input.amount > 250000) throw new HttpException(400, "M-Pesa amount must be a whole KES amount between 1 and 250000");
     const wallet = await this.prisma.wallet.findFirst({ where: { userId: input.userId, deletedAt: null } });
     if (!wallet) throw new HttpException(404, "wallet not found");
-    const phone = input.phoneNumber.replace(/^\+/, "").replace(/^0/, "254");
-    if (!/^254[17]\d{8}$/.test(phone)) throw new HttpException(400, "use a valid Kenyan mobile number");
+    const phone = normalizeKenyanPhone(input.phoneNumber);
+    if (!phone) throw new HttpException(400, "use a valid Kenyan mobile number");
     const c = this.config();
-    const timestamp = new Date().toISOString().replace(/[-:TZ.]/g, "").slice(0, 14);
-    const password = Buffer.from(c.shortcode + c.passkey + timestamp).toString("base64");
+    const timestamp = darajaTimestamp();
+    const password = buildDarajaPassword(c.shortcode, c.passkey, timestamp);
     const reference = crypto.randomBytes(16).toString("hex").toUpperCase();
     const payment = await this.prisma.mpesaPayment.create({ data: { walletId: wallet.id, reference, phoneNumber: phone, amount: new Prisma.Decimal(input.amount), status: "PENDING" } });
     try {
