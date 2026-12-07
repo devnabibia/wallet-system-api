@@ -1,26 +1,43 @@
-import { IsNotEmpty, IsOptional, Min } from "class-validator";
+import { IsNotEmpty, IsNumber, IsOptional, IsString, Min, MinLength } from "class-validator";
 
 export class CreateWalletDto {
-  @IsOptional()
+  @IsString()
+  @MinLength(8)
   passphrase: string;
 }
 
 export class UpdateWalletDto {
   @IsNotEmpty()
+  @IsString()
+  @MinLength(8)
   passphrase: string;
 }
 
 export class DepositWalletDto {
-  @IsNotEmpty()
-  @Min(1)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
   amount: number;
 }
 
 export class WithdrawWalletDto {
-  @IsNotEmpty()
-  @Min(1)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
   amount: number;
 
+  @IsNotEmpty()
+  passphrase: string;
+}
+
+export class TransferWalletDto {
+  @IsString()
+  @IsNotEmpty()
+  recipientAddress: string;
+
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  amount: number;
+
+  @IsString()
   @IsNotEmpty()
   passphrase: string;
 }
