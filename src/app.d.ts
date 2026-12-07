@@ -1,9 +1,11 @@
-import { Request as ExpressRequest } from "express";
-
 declare global {
-  interface Request extends ExpressRequest {
-    user: {
-      id?: string;
-    };
+  namespace Express {
+    interface Request {
+      user?: {
+        id?: string;
+      };
+    }
   }
 }
+
+export {};
