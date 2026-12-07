@@ -66,6 +66,7 @@ model Transaction {
   status    TransactionStatus @default(PENDING)
   @@index([walletId, createdAt])
   @@index([reference])
+  @@unique([walletId, reference])
   @@map("transactions")
 }
 
