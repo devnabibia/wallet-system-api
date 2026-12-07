@@ -2,7 +2,7 @@ import { IsInt, IsString, Matches, Max, Min } from "class-validator";
 
 export class MpesaStkPushDto {
   @IsString()
-  @Matches(/^(?:254|0|\+254)7\d{8}$/)
+  @Matches(/^(?:254|0|\+254)[17]\d{8}$/)
   phoneNumber: string;
 
   @IsInt()
