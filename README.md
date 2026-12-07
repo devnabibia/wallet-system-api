@@ -19,7 +19,7 @@ A TypeScript, Express, Prisma and PostgreSQL wallet API with authentication, wal
 3. Run `bun install && bunx prisma generate && bunx prisma migrate deploy`.
 4. Start with `bun run dev`.
 
-Health check: `GET /health`.
+Health checks: `GET /health` reports process liveness; `GET /ready` verifies PostgreSQL connectivity and returns `503` when the database is unavailable.
 
 ## M-Pesa setup
 
@@ -84,7 +84,7 @@ Manual deposits remain disabled unless explicitly enabled for local development.
 
 ## Deployment
 
-Deploy as a Docker web service with a managed PostgreSQL database. Configure all secrets in the hosting provider, apply migrations during release/deploy, and use `/health` as the health-check path.
+Deploy as a Docker web service with a managed PostgreSQL database. Configure all secrets in the hosting provider, apply migrations during release/deploy, and use `/health` for liveness and `/ready` for the hosting provider's readiness/health-check path so database outages are detected.
 
 ## Remaining production requirements
 
