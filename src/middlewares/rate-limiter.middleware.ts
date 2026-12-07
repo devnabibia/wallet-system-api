@@ -18,3 +18,14 @@ export const authRateLimiter = rateLimit({
   legacyHeaders: false,
   message: { message: "Too many authentication attempts. Please try again later." },
 });
+
+// STK requests can trigger a real customer payment prompt and provider costs.
+// Keep this stricter than the general API limit; use a shared store when the
+// API runs more than one instance.
+export const mpesaStkRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { message: "Too many M-Pesa payment requests. Please try again later." },
+});
