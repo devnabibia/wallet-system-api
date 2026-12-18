@@ -1,94 +1,86 @@
-# Wallet System API
+# Wallet System API (Rust)
 
-A TypeScript, Express, Prisma and PostgreSQL wallet API with authentication, wallet lifecycle management, a ledger-based balance, withdrawals, transfers, transaction history and Safaricom M-Pesa STK Push deposits.
+A Rust rewrite of the TypeScript/Express/Prisma wallet API: authentication, wallet lifecycle, a ledger-based balance, withdrawals, transfers, transaction history and Safaricom M-Pesa STK Push deposits. Same routes, same JSON shapes, same PostgreSQL schema.
 
-> **Financial safety:** this is an integration foundation, not a licensed payment institution. Start in Daraja sandbox. Before handling real customer funds, complete Safaricom onboarding, secure callback delivery, independent transaction reconciliation, operational monitoring and legal/compliance reviews. Never enable client-originated manual deposits in production.
+> **Financial safety:** this is an integration foundation, not a licensed payment institution. Start in Daraja sandbox. Before handling real customer funds, complete Safaricom onboarding, secure callback delivery, independent reconciliation, monitoring and legal/compliance reviews. Never enable client-originated manual deposits in production.
 
 ## Stack
 
-- Bun + TypeScript, Express 4
-- PostgreSQL + Prisma
-- Decimal(18,2) ledger amounts
-- Argon2 password/passphrase hashing and JWT authentication
-- Safaricom Daraja STK Push (sandbox/production configurable)
+- Rust, [axum](https://github.com/tokio-rs/axum) 0.7, tokio
+- PostgreSQL via [sqlx](https://github.com/launchbadge/sqlx) (runtime-checked queries, embedded migrations)
+- `rust_decimal` for money (`NUMERIC(18,2)`), never floats
+- Argon2id (same parameters as the old `argon2` package; existing hashes keep working) and HS256 JWTs
+- Daraja STK Push via `reqwest` + rustls
 
 ## Run locally
 
-1. Copy `.env.sample` to `.env` and configure PostgreSQL and strong JWT secrets.
-2. Start PostgreSQL with `docker compose up -d`.
-3. Run `bun install && bunx prisma generate && bunx prisma migrate deploy`.
-4. Start with `bun run dev`.
-
-Health checks: `GET /health` reports process liveness; `GET /ready` verifies PostgreSQL connectivity and returns `503` when the database is unavailable.
-
-## M-Pesa setup
-
-Create an app in the [Safaricom Daraja developer portal](https://developer.safaricom.co.ke/) and configure the credentials below in your deployment secret manager. Use sandbox credentials and the sandbox shortcode/passkey for development. Set `MPESA_ENVIRONMENT=production` only after Safaricom has approved your production app and shortcode.
-
-| Variable | Purpose |
-| --- | --- |
-| `MPESA_ENVIRONMENT` | `sandbox` or `production` |
-| `MPESA_CONSUMER_KEY` | Daraja consumer key |
-| `MPESA_CONSUMER_SECRET` | Daraja consumer secret |
-| `MPESA_SHORTCODE` | PayBill shortcode |
-| `MPESA_PASSKEY` | Lipa na M-Pesa Online passkey |
-| `MPESA_CALLBACK_URL` | Public HTTPS callback endpoint, without the token query parameter |
-| `MPESA_CALLBACK_TOKEN` | Long random callback URL secret |
-
-The API obtains an OAuth access token, initiates an STK Push and stores the payment as pending. Before a successful callback can credit a wallet, the service queries Daraja's STK Push Query endpoint and confirms the same CheckoutRequestID has a successful ResultCode. It then checks the callback amount and receipt and credits the wallet in the same database transaction that marks the payment successful. Duplicate callbacks are handled idempotently; incomplete or inconsistent metadata is held in review. Daraja query failures leave the payment pending so it can be retried or reconciled. A scheduled reconciliation command (`bun run reconcile:mpesa`) checks pending requests that have a CheckoutRequestID. Confirmed failures are marked failed; query-confirmed successes without callback receipt metadata are moved to `REVIEW` and are never credited automatically. A later valid callback can still complete a `REVIEW` payment after its amount and receipt are checked. Schedule this command with your hosting provider's cron-job feature (for example, every 5 minutes), and alert on non-zero exit codes or payments remaining in `REVIEW`. The callback token is a shared-secret safeguard, not a cryptographic Safaricom signature. Use HTTPS, restrict callback ingress at the edge where feasible, and add independent reconciliation/monitoring before handling live customer funds. STK timestamps are generated in the Africa/Nairobi timezone.
-
-### Initiate STK Push
-
-Authenticated request:
-
-`POST /api/mpesa/stk-push/`
-
-```json
-{ "phoneNumber": "254712345678", "amount": 100 }
+```sh
+cp .env.sample .env      # set strong, different JWT secrets
+docker compose up -d     # PostgreSQL
+cargo run                # applies migrations, listens on $PORT (default 3000)
+cargo test               # needs DATABASE_URL pointing at a Postgres server
 ```
 
-The amount is whole KES. Response contains a payment reference and CheckoutRequestID. The customer must approve the prompt on their handset.
+`#[sqlx::test]` creates and drops a throwaway database per test, so the `DATABASE_URL` user needs `CREATEDB`.
 
-### Check payment status
+Health: `GET /health` (liveness), `GET /ready` (checks PostgreSQL, `503` if unavailable).
 
-Authenticated request:
+## Using an existing database
 
-`GET /api/mpesa/payments/{reference}/`
+The schema is unchanged. `migrations/0001_initial_schema.sql` is idempotent (`IF NOT EXISTS` everywhere), so it is a no-op on a database that Prisma already migrated; `?schema=public` in `DATABASE_URL` is understood. Set `RUN_MIGRATIONS=false` if you prefer to manage the schema yourself. Prisma's `_prisma_migrations` table can stay or be dropped.
 
-A payment remains `PENDING` until Daraja confirms the STK result and the callback is processed. A failed Daraja result marks it `FAILED`; missing or inconsistent amount/receipt metadata is held as `REVIEW`.
+## Routes
 
-### Callback
-
-Configure the public endpoint as `https://your-api.example.com/api/mpesa/callback/`. The service appends the configured callback token as a query parameter when initiating each STK Push. The callback endpoint is public to Safaricom but protected by that unguessable token.
-
-## Authentication and wallet routes
-
-All wallet and payment-status routes require `Authorization: Bearer <access-token>`.
+All routes except auth and the Daraja callback need `Authorization: Bearer <access-token>`. Trailing slashes are optional.
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
-| POST | `/api/auth/register/` | Register |
-| POST | `/api/auth/login/` | Login |
-| POST | `/api/auth/refresh-token/` | Refresh access token |
-| POST | `/api/wallet/` | Create wallet |
-| GET | `/api/wallet/` | Read wallet and balance |
-| PATCH | `/api/wallet/` | Change wallet passphrase |
-| DELETE | `/api/wallet/` | Close zero-balance wallet |
-| POST | `/api/wallet/withdraw/` | Withdraw |
-| POST | `/api/wallet/transfer/` | Transfer to another wallet |
-| GET | `/api/wallet/transactions/?page=1&limit=20` | Transaction history |
-| POST | `/api/mpesa/stk-push/` | Initiate M-Pesa deposit |
-| GET | `/api/mpesa/payments/{reference}/` | Check payment status |
+| POST | `/api/auth/register` | Register |
+| POST | `/api/auth/login` | Login |
+| POST | `/api/auth/refresh-token` | Refresh tokens |
+| POST / GET / PATCH / DELETE | `/api/wallet` | Create / read / change passphrase / close (zero balance only) |
+| POST | `/api/wallet/deposit` | Manual deposit (`ALLOW_MANUAL_DEPOSITS=true`, dev only) |
+| POST | `/api/wallet/withdraw` | Withdraw |
+| POST | `/api/wallet/transfer` | Transfer to another wallet address |
+| GET | `/api/wallet/transactions?page=1&limit=20` | Transaction history |
+| POST | `/api/mpesa/stk-push` | Initiate M-Pesa deposit |
+| GET | `/api/mpesa/payments/{reference}` | Payment status |
+| POST | `/api/mpesa/callback?token=…` | Daraja result callback (public, token-protected) |
 
-Manual deposits remain disabled unless explicitly enabled for local development. Do not enable them in production.
+## M-Pesa
+
+Configure `MPESA_*` variables as in `.env.sample` (sandbox first). A callback never credits a wallet on its own word: the service re-queries Daraja's STK Push Query for the same `CheckoutRequestID`, checks amount and receipt, and credits the ledger in the same transaction that marks the payment `SUCCESSFUL` (row-locked, so duplicate or concurrent callbacks credit once). Inconsistent metadata goes to `REVIEW`; Daraja outages leave the payment `PENDING` for a retry.
+
+Schedule the reconciliation job (e.g. every 5 minutes) and alert on non-zero exit codes or payments stuck in `REVIEW`:
+
+```sh
+reconcile-mpesa      # or: cargo run --bin reconcile-mpesa
+```
+
+Query-confirmed successes without callback metadata move to `REVIEW` and are never credited automatically. STK timestamps use Africa/Nairobi time (fixed UTC+3).
+
+## Behaviour that differs from the TypeScript service
+
+These are deliberate fixes found while porting (items 1 and 2 come from reading the Express router order; the original was not executed). Everything else is intended to be wire-compatible.
+
+1. **The M-Pesa callback is reachable.** In the Express app, `walletRouter.use(jwtMiddleware)` ran for every `/api/*` request that reached it, including `POST /api/mpesa/callback`, so Safaricom's un-authenticated callback would get `401`. Auth is now scoped to the protected routes only (covered by a test).
+2. **Rate limits are scoped as documented.** `authRouter.use(authRateLimiter)` applied the 10-per-15-minutes auth limit to *every* API request. It now applies only to `/api/auth/*`. `/health` and `/ready` are not rate limited.
+3. **`recipientBalance` is no longer returned from `POST /api/wallet/transfer`.** The old value was overstated by `amount` (the credit was counted twice) and it exposed the recipient's balance to the sender. This is an API change: clients must stop reading the field.
+4. **Row locks instead of serializable retries.** Withdrawals and transfers lock the wallet row(s) (in id order) so concurrent requests queue instead of failing with serialization errors. Serialization/deadlock errors still map to `409`.
+5. **Exact money arithmetic**, with amounts limited to 2 decimals and `<= 1e12`; unparseable or oversized input is `400` rather than a database error.
+6. **Internal errors no longer leak.** Unexpected failures return `500 {"message":"internal server error"}` and are logged; previously `error.message` was echoed to clients. Invalid refresh tokens return `401` (previously `500`).
+7. Startup fails fast if a JWT secret/expiry/issuer is missing or the access and refresh secrets are identical.
+8. Daraja HTTP calls have a 30 s timeout; the access log omits query strings (the callback URL carries a secret) and writes to stdout instead of `access.log`.
+9. Only `application/json` bodies are supported (the old `urlencoded` parser is gone), and `email` is limited to 100 characters to match the column.
+
+10. `wallets.address` now has a unique index (migration `0002`; skipped with a warning if an existing database already contains duplicates) and wallet creation retries on the rare address collision.
 
 ## Deployment
 
-Deploy as a Docker web service with a managed PostgreSQL database. Configure all secrets in the hosting provider, apply migrations during release/deploy, and use `/health` for liveness and `/ready` for the hosting provider's readiness/health-check path so database outages are detected.
+Build the Docker image (multi-stage, non-root, ~one small binary), run it behind HTTPS with a managed PostgreSQL, use `/health` and `/ready` for probes, and set `TRUST_PROXY=true` only when behind a proxy you control. The in-memory rate limiter is per-process: with more than one replica, enforce limits at the edge too.
 
 ## Remaining production requirements
 
-- Safaricom production credentials, callback URL verification and monitoring of the scheduled `reconcile:mpesa` job and `REVIEW` payments
-- Refresh-token rotation/revocation and persistent session management
-- Automated PostgreSQL integration, concurrency and payment callback tests
-- Audit logs, reconciliation, alerting, fraud controls, limits and KYC/AML compliance
+- Safaricom production credentials, callback verification and monitoring of `REVIEW` payments
+- Refresh-token rotation/revocation and persistent sessions
+- Audit logs, fraud controls, limits and KYC/AML compliance

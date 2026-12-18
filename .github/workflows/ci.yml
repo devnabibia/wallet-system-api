@@ -3,32 +3,30 @@ name: CI
 on:
   pull_request:
   push:
-    branches:
-      - main
-      - build/production-wallet-api
+    branches: [main]
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres?schema=public
-      JWT_ACCESS_KEY: ci-access-secret-at-least-32-characters-long
-      JWT_REFRESH_KEY: ci-refresh-secret-at-least-32-characters-long
-      JWT_ACCESS_EXPIRY: 10m
-      JWT_REFRESH_EXPIRY: 7d
-      JWT_ISSUER: wallet-system-api
+      # #[sqlx::test] creates and drops a throwaway database per test.
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          bun-version: 1.1.38
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-      - name: Generate Prisma client
-        run: bunx prisma generate
-      - name: Validate Prisma schema
-        run: bunx prisma validate
-      - name: Run automated tests
-        run: bun test
-      - name: Build TypeScript
-        run: bun run build
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --all-targets
+      - run: cargo test
+      - run: cargo build --release --locked
